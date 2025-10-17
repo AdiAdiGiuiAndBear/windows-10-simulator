@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width-device-width, initial-scale=1.0">
+    <title>Windows 10 Simulator</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Use Inter font -->
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap');
+        :root {
+            --win-blue: #0078D4;
+            --win-gray: #f0f0f0;
+        }
+        body {
+            font-family: 'Inter', sans-serif;
+            overflow: hidden; /* Prevent body scrolling */
+        }
+        .login-bg {
+            background-image: url('https://placehold.co/1920x1080/0d131f/b3c7d6?text=Windows+Focus');
+            background-size: cover;
+            background-position: center;
+        }
+        .win-button:hover {
+            background-color: rgba(255, 255, 255, 0.2);
+        }
+        .win-start-button:hover {
+            background-color: rgba(255, 255, 255, 0.2);
+        }
+        .win-active-app {
+            background-color: rgba(255, 255, 255, 0.3);
+            border-bottom: 2px solid var(--win-blue);
+        }
+    </style>
+</head>
+<body class="bg-black text-white antialiased">
+
+    <!-- Global State Variables for Simulator -->
+    <script>
+        // Use a simple state machine: 0: Off, 1: Booting, 2: Lock Screen, 3: Desktop
+        let simulatorState = 0;
+        const correctPassword = "123";
+        const userName = "User";
+
+        // Global DOM references
+        let lockScreen;
+        let loginScreen;
+        let desktopScreen;
+        let bootScreen;
+        let taskbarTime;
+        let taskbarDate;
+        let browserWindow;
+        let browserIframe;
+        let browserAddressBar;
+        let statusMessage;
+
+        // --- Core State Transitions ---
+
+        /** Simulates pressing the power button and starting the boot sequence. */
+        function powerOn() {
+            if (simulatorState === 0) {
+                simulatorState = 1;
+                bootScreen.classList.remove('hidden');
+
+                // Simulate boot time
+                setTimeout(() => {
+                    simulatorState = 2;
+                    bootScreen.classList.add('hidden');
+                    lockScreen.classList.remove('hidden');
+                    updateLockScreenTime();
+                }, 2000); // 2 seconds boot
+            }
+        }
+
+        /** Dismisses the lock screen and shows the login screen. */
+        function dismissLockScreen() {
+            if (simulatorState === 2) {
+                lockScreen.classList.add('hidden');
+                loginScreen.classList.remove('hidden');
+                document.getElementById('passwordInput').focus();
+                setStatus("Welcome back, " + userName + ".");
+            }
+        }
+
+        /** Attempts to log in with the provided password. */
+        function attemptLogin() {
+            const passwordInput = document.getElementById('passwordInput');
+            if (passwordInput.value === correctPassword) {
+                simulatorState = 3;
+                loginScreen.classList.add('hidden');
+                desktopScreen.classList.remove('hidden');
+                updateTaskbarClock();
+                setStatus("Logged in successfully. Use '123' to log in again.");
+            } else {
+                // Show error message temporarily
+                passwordInput.value = '';
+                passwordInput.classList.add('border-red-500');
+                setStatus("Incorrect password. Try '123'.");
+                setTimeout(() => {
+                    passwordInput.classList.remove('border-red-500');
+                    setStatus("Welcome back, " + userName + ".");
+                }, 1500);
+            }
+        }
+
+        /** Locks the session, returning to the lock screen. */
+        function lockSession() {
+            if (simulatorState === 3) {
+                simulatorState = 2;
+                desktopScreen.classList.add('hidden');
+                browserWindow.classList.add('hidden'); // Close browser on lock
+                lockScreen.classList.remove('hidden');
+                updateLockScreenTime();
+                setStatus("Session locked.");
+            }
+        }
+
+        // --- Clock & Utility Functions ---
+
+        function updateTaskbarClock() {
+            const now = new Date();
+            taskbarTime.textContent = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            taskbarDate.textContent = now.toLocaleDateString([], { month: 'short', day: 'numeric' });
+        }
+
+        function updateLockScreenTime() {
+            const now = new Date();
+            document.getElementById('lockTime').textContent = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+            document.getElementById('lockDate').textContent = now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+        }
+
+        function setStatus(message) {
+            statusMessage.textContent = message;
+        }
+
+        // --- Browser Window Functions (Draggable & Resizable) ---
+
+        let isDragging = false;
+        let isResizing = false;
+        let currentWindow;
+        let dragOffsetX, dragOffsetY;
+        let resizeDirection;
+
+        /** Opens the browser window. */
+        function openBrowser() {
+            browserWindow.classList.remove('hidden');
+            // Ensure the window is visible and on top
+            browserWindow.style.zIndex = 100;
+            setStatus("Browser opened. Note: Most major sites block embedding in iframes due to CORS.");
+        }
+
+        /** Handles closing, minimizing, and maximizing. */
+        function handleWindowControl(action) {
+            if (action === 'close') {
+                browserWindow.classList.add('hidden');
+                setStatus("Browser closed.");
+            } else if (action === 'minimize') {
+                // Simple minimize: just hide it
+                browserWindow.classList.add('hidden');
+                setStatus("Browser minimized.");
+            } else if (action === 'maximize') {
+                // Simple maximize: cover the whole desktop (except taskbar)
+                browserWindow.classList.toggle('w-full');
+                browserWindow.classList.toggle('h-[calc(100vh-48px)]');
+                browserWindow.classList.toggle('w-5/6');
+                browserWindow.classList.toggle('h-4/6');
+                browserWindow.classList.toggle('top-0');
+                browserWindow.classList.toggle('left-0');
+                browserWindow.classList.toggle('shadow-none');
+                browserWindow.style.transform = 'translate(0, 0)'; // Reset translation for max
+            }
+        }
+
+        /** Loads the URL from the address bar into the iframe. */
+        function navigateBrowser() {
+            let url = browserAddressBar.value.trim();
+            if (!url) return;
+
+            // Simple URL normalization
+            if (!url.startsWith('http://') && !url.startsWith('https://')) {
+                url = 'https://' + url;
+            }
+
+            try {
+                // Attempt to load the URL. This will likely be blocked by CORS for major sites.
+                browserIframe.src = url;
+                setStatus(`Attempting to load: ${url}. (CORS restrictions may apply)`);
+            } catch (e) {
+                setStatus(`Error navigating: ${e.message}`);
+                // Fallback to a placehold.co page showing the user's intended URL
+                browserIframe.src = `https://placehold.co/1000x600/1e293b/d1d5db?text=CORS+Blocked:+${encodeURIComponent(url)}`;
+            }
+        }
+
+        // --- Dragging & Resizing Logic ---
+
+        function startDrag(e) {
+            if (e.target.closest('.window-controls')) return; // Don't drag if clicking control buttons
+            currentWindow = e.target.closest('.draggable-window');
+            if (!currentWindow) return;
+
+            isDragging = true;
+            currentWindow.style.transition = 'none';
+
+            // Calculate offset based on current transform
+            const rect = currentWindow.getBoundingClientRect();
+            dragOffsetX = (e.clientX || e.touches[0].clientX) - rect.left;
+            dragOffsetY = (e.clientY || e.touches[0].clientY) - rect.top;
+        }
+
+        function startResize(e, direction) {
+            currentWindow = e.target.closest('.draggable-window');
+            if (!currentWindow) return;
+
+            isResizing = true;
+            resizeDirection = direction;
+            currentWindow.style.transition = 'none';
+            e.preventDefault(); // Prevent text selection during drag/resize
+        }
+
+        function moveWindow(e) {
+            const clientX = e.clientX || e.touches[0].clientX;
+            const clientY = e.clientY || e.touches[0].clientY;
+
+            if (isDragging) {
+                e.preventDefault();
+                let x = clientX - dragOffsetX;
+                let y = clientY - dragOffsetY;
+
+                // Simple boundary check (prevent dragging off-screen)
+                x = Math.max(0, Math.min(x, window.innerWidth - currentWindow.offsetWidth));
+                y = Math.max(0, Math.min(y, window.innerHeight - currentWindow.offsetHeight - 48)); // -48 for taskbar
+
+                currentWindow.style.left = `${x}px`;
+                currentWindow.style.top = `${y}px`;
+            } else if (isResizing) {
+                e.preventDefault();
+                const rect = currentWindow.getBoundingClientRect();
+
+                // Calculate new dimensions
+                let newWidth = rect.width;
+                let newHeight = rect.height;
+
+                if (resizeDirection.includes('right')) {
+                    newWidth = clientX - rect.left;
+                } else if (resizeDirection.includes('left')) {
+                    newWidth = rect.right - clientX;
+                    currentWindow.style.left = `${clientX}px`;
+                }
+
+                if (resizeDirection.includes('bottom')) {
+                    newHeight = clientY - rect.top;
+                } else if (resizeDirection.includes('top')) {
+                    newHeight = rect.bottom - clientY;
+                    currentWindow.style.top = `${clientY}px`;
+                }
+
+                // Apply minimum size (e.g., 300px width, 200px height)
+                currentWindow.style.width = `${Math.max(300, newWidth)}px`;
+                currentWindow.style.height = `${Math.max(200, newHeight)}px`;
+            }
+        }
+
+        function endDragResize() {
+            isDragging = false;
+            isResizing = false;
+            if (currentWindow) {
+                currentWindow.style.transition = '';
+            }
+        }
+
+        // --- Initialization ---
+
+        window.onload = function() {
+            // Assign DOM elements
+            bootScreen = document.getElementById('bootScreen');
+            lockScreen = document.getElementById('lockScreen');
+            loginScreen = document.getElementById('loginScreen');
+            desktopScreen = document.getElementById('desktopScreen');
+            taskbarTime = document.getElementById('taskbarTime');
+            taskbarDate = document.getElementById('taskbarDate');
+            browserWindow = document.getElementById('browserWindow');
+            browserIframe = document.getElementById('browserIframe');
+            browserAddressBar = document.getElementById('browserAddressBar');
+            statusMessage = document.getElementById('statusMessage');
+
+            // Set up event listeners
+            document.getElementById('powerButton').addEventListener('click', powerOn);
+            lockScreen.addEventListener('click', dismissLockScreen);
+            document.getElementById('loginForm').addEventListener('submit', (e) => {
+                e.preventDefault();
+                attemptLogin();
+            });
+
+            // Set up periodic updates for time
+            setInterval(() => {
+                if (simulatorState === 2) updateLockScreenTime();
+                if (simulatorState === 3) updateTaskbarClock();
+            }, 1000);
+
+            // Add drag/resize listeners to the document
+            document.addEventListener('mousedown', startDrag);
+            document.addEventListener('touchstart', startDrag);
+
+            document.addEventListener('mousemove', moveWindow);
+            document.addEventListener('touchmove', moveWindow);
+
+            document.addEventListener('mouseup', endDragResize);
+            document.addEventListener('touchend', endDragResize);
+
+            // Hide all but the initial prompt
+            bootScreen.classList.add('hidden');
+            lockScreen.classList.add('hidden');
+            loginScreen.classList.add('hidden');
+            desktopScreen.classList.add('hidden');
+            browserWindow.classList.add('hidden');
+
+            setStatus("Click the 'Power On' button to start the simulator.");
+        };
+    </script>
+
+    <!-- UI: Power Button -->
+    <div id="statusMessage" class="absolute top-4 left-1/2 -translate-x-1/2 p-2 bg-gray-800 text-sm rounded-lg shadow-xl z-[9000]">
+        ...
+    </div>
+
+    <div id="powerButton" class="absolute inset-0 flex items-center justify-center bg-gray-900 cursor-pointer transition duration-300 hover:bg-gray-800 z-50">
+        <div class="p-8 bg-blue-600 rounded-full shadow-2xl">
+            <svg class="w-12 h-12 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 19l-7-7 7-7m8 14l-7-7 7-7"></path>
+            </svg>
+        </div>
+        <p class="absolute bottom-10 text-xl font-light text-gray-300">Click to Power On</p>
+    </div>
+
+    <!-- UI: 1. Boot Screen (State 1) -->
+    <div id="bootScreen" class="absolute inset-0 bg-black flex items-center justify-center z-40">
+        <div class="text-center">
+            <!-- Simple Windows Logo (using SVG for high quality) -->
+            <svg viewBox="0 0 100 100" class="w-20 h-20 mx-auto" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M48.875 19.3333H12.5V48.875H48.875V19.3333ZM87.5 19.3333H51.125V48.875H87.5V19.3333ZM48.875 51.125H12.5V80.6667H48.875V51.125ZM87.5 51.125H51.125V80.6667H87.5V51.125Z" fill="#00A1F1"/>
+            </svg>
+            <div class="mt-8">
+                <div class="w-12 h-12 border-4 border-t-transparent border-gray-300 border-solid rounded-full animate-spin mx-auto"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- UI: 2. Lock Screen (State 2) -->
+    <div id="lockScreen" class="absolute inset-0 login-bg text-white flex flex-col items-center justify-center cursor-pointer z-30 transition duration-300 backdrop-blur-sm">
+        <div class="p-8 text-center bg-black bg-opacity-10 backdrop-blur-md rounded-xl">
+            <div id="lockTime" class="text-7xl font-light">12:00</div>
+            <div id="lockDate" class="text-3xl font-light mt-2">Friday, October 18</div>
+            <p class="mt-20 text-lg font-light">Click or tap to dismiss</p>
+        </div>
+    </div>
+
+    <!-- UI: 3. Login Screen (State 2 -> 3) -->
+    <div id="loginScreen" class="absolute inset-0 login-bg text-white flex items-center justify-center backdrop-blur-xl z-20">
+        <div class="p-10 text-center bg-black bg-opacity-20 backdrop-blur-md rounded-xl shadow-2xl w-full max-w-sm mx-4">
+            <!-- User Icon -->
+            <div class="w-24 h-24 rounded-full bg-gray-500 mx-auto overflow-hidden flex items-center justify-center text-4xl mb-4 border-4 border-white">
+                U
+            </div>
+            <p class="text-2xl font-semibold mb-6">User</p>
+
+            <form id="loginForm" class="space-y-4">
+                <input
+                    type="password"
+                    id="passwordInput"
+                    placeholder="Password"
+                    class="w-full px-4 py-3 text-lg text-black bg-white rounded-md border-2 border-transparent focus:border-blue-500 focus:ring-4 focus:ring-blue-500/50 outline-none transition duration-150"
+                    autocomplete="off"
+                >
+                <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 rounded-md transition duration-150 shadow-md">
+                    Sign In
+                </button>
+            </form>
+
+            <button onclick="lockSession()" class="mt-6 text-sm text-gray-300 hover:text-white transition">
+                < Back
+            </button>
+        </div>
+    </div>
+
+    <!-- UI: 4. Desktop (State 3) -->
+    <div id="desktopScreen" class="absolute inset-0 bg-[var(--win-blue)] bg-opacity-80 flex flex-col z-10"
+        style="background-image: url('https://placehold.co/1920x1080/0d131f/b3c7d6?text=Windows+Focus'); background-size: cover; background-position: center;">
+
+        <!-- Desktop Icons -->
+        <div class="p-4 flex flex-col items-start space-y-4 flex-grow">
+            <!-- Browser Icon -->
+            <div onclick="openBrowser()" class="flex flex-col items-center p-2 rounded-lg cursor-pointer hover:bg-black/10 transition duration-100 w-24">
+                <svg class="w-10 h-10 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.033 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.033-3-9s1.343-9 3-9m-9 9h6"></path>
+                </svg>
+                <span class="text-xs text-white text-shadow-sm mt-1 font-medium">Edge Browser</span>
+            </div>
+
+            <!-- This PC Icon -->
+             <div class="flex flex-col items-center p-2 rounded-lg cursor-pointer hover:bg-black/10 transition duration-100 w-24">
+                <svg class="w-10 h-10 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12h14a2 2 0 012 2v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4a2 2 0 012-2z"></path>
+                </svg>
+                <span class="text-xs text-white text-shadow-sm mt-1 font-medium">This PC</span>
+            </div>
+        </div>
+
+        <!-- Taskbar -->
+        <div class="h-12 bg-gray-900 bg-opacity-80 backdrop-blur-md w-full flex items-center justify-between px-2 shadow-lg">
+
+            <!-- Left Side: Start & Search (Centered Look) -->
+            <div class="flex items-center space-x-2 w-full justify-center">
+
+                <!-- Start Button (Windows Logo) -->
+                <button class="win-start-button h-10 w-10 flex items-center justify-center rounded transition duration-150">
+                    <svg viewBox="0 0 100 100" class="w-5 h-5" fill="#FFFFFF" xmlns="http://www.w3.org/2000/svg">
+                        <path d="M48.875 19.3333H12.5V48.875H48.875V19.3333ZM87.5 19.3333H51.125V48.875H87.5V19.3333ZM48.875 51.125H12.5V80.6667H48.875V51.125ZM87.5 51.125H51.125V80.6667H87.5V51.125Z" fill="currentColor"/>
+                    </svg>
+                </button>
+
+                <!-- Taskbar Icons (Browser) -->
+                <button onclick="openBrowser()" class="h-10 w-10 flex items-center justify-center rounded transition duration-150 win-active-app">
+                    <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.033 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.033-3-9s1.343-9 3-9m-9 9h6"></path>
+                    </svg>
+                </button>
+            </div>
+
+            <!-- Right Side: System Tray -->
+           
